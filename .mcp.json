@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "remix-context": {
+      "command": "node",
+      "args": ["./dist/server.js"],
+      "env": {
+        "PROJECT_PATH": "/Users/germanburgardt/projects"
+      }
+    }
+  }
+}
