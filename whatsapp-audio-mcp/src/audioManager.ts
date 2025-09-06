@@ -1,8 +1,9 @@
 import { Database } from 'sqlite3';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn, execSync } from 'child_process';
 import { promisify } from 'util';
+import os from 'os';
 import { Contact, AudioFile, TranscriptionResult } from './types.js';
 
 export class AudioManager {
@@ -142,19 +143,81 @@ export class AudioManager {
   }
 
   async findContactByName(name: string): Promise<Contact | null> {
-    const contacts = await this.getContacts(name);
+    // Normalize the search term (remove accents)
+    const normalizeString = (str: string) => {
+      return str.normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    };
     
-    // Try exact match first
+    const normalizedSearch = normalizeString(name);
+    const contacts = await this.getContacts();
+    
+    // Try exact match first (with normalization)
     let contact = contacts.find(c => 
-      c.name.toLowerCase() === name.toLowerCase()
+      normalizeString(c.name) === normalizedSearch
     );
     
     // If no exact match, try partial match
-    if (!contact && contacts.length > 0) {
-      contact = contacts[0];
+    if (!contact) {
+      contact = contacts.find(c => 
+        normalizeString(c.name).includes(normalizedSearch)
+      );
+    }
+    
+    // If still no match, try the original search with accents
+    if (!contact) {
+      const contactsWithSearch = await this.getContacts(name);
+      if (contactsWithSearch.length > 0) {
+        contact = contactsWithSearch[0];
+      }
     }
     
     return contact || null;
+  }
+
+  private async convertOpusToMp3(inputPath: string): Promise<string | null> {
+    try {
+      // Check if ffmpeg is available
+      execSync('which ffmpeg', { stdio: 'ignore' });
+    } catch {
+      console.error('ffmpeg not found. Please install ffmpeg to transcribe opus files.');
+      return null;
+    }
+
+    const tempDir = os.tmpdir();
+    const outputPath = path.join(tempDir, `whatsapp_audio_${Date.now()}.mp3`);
+    
+    return new Promise((resolve) => {
+      const ffmpeg = spawn('ffmpeg', [
+        '-i', inputPath,
+        '-acodec', 'mp3',
+        '-b:a', '128k',
+        '-y', // Overwrite output file if exists
+        outputPath
+      ]);
+
+      let error = '';
+      
+      ffmpeg.stderr.on('data', (data) => {
+        error += data.toString();
+      });
+
+      ffmpeg.on('close', (code) => {
+        if (code === 0) {
+          console.error(`Audio converted successfully: ${outputPath}`);
+          resolve(outputPath);
+        } else {
+          console.error(`FFmpeg conversion failed: ${error}`);
+          resolve(null);
+        }
+      });
+
+      ffmpeg.on('error', (err) => {
+        console.error(`FFmpeg error: ${err.message}`);
+        resolve(null);
+      });
+    });
   }
 
   async transcribeAudio(audioPath: string): Promise<TranscriptionResult> {
@@ -166,12 +229,33 @@ export class AudioManager {
         audioPath,
         text: '',
         timestamp: new Date().toISOString(),
-        error: 'localwhisper not found'
+        error: 'localwhisper not found at ' + this.localwhisperPath
       };
     }
 
+    let pathToTranscribe = audioPath;
+    let tempFile: string | null = null;
+
+    // If the file is opus, convert it to mp3 first
+    if (audioPath.toLowerCase().endsWith('.opus')) {
+      console.error('Converting opus to mp3 for transcription...');
+      tempFile = await this.convertOpusToMp3(audioPath);
+      
+      if (!tempFile) {
+        return {
+          audioPath,
+          text: '',
+          timestamp: new Date().toISOString(),
+          error: 'Failed to convert opus file to mp3. Make sure ffmpeg is installed.'
+        };
+      }
+      
+      pathToTranscribe = tempFile;
+    }
+
     return new Promise((resolve) => {
-      const process = spawn('node', [this.localwhisperPath, audioPath]);
+      console.error(`Starting transcription of: ${pathToTranscribe}`);
+      const process = spawn('node', [this.localwhisperPath, pathToTranscribe]);
       let output = '';
       let error = '';
 
@@ -180,30 +264,122 @@ export class AudioManager {
       });
 
       process.stderr.on('data', (data) => {
-        error += data.toString();
+        const line = data.toString();
+        error += line;
+        // Log progress to stderr for monitoring
+        if (line.includes('Transcribiendo') || line.includes('✅')) {
+          console.error(line.trim());
+        }
       });
 
-      process.on('close', (code) => {
+      process.on('close', async (code) => {
+        // Clean up temp file if it was created
+        if (tempFile) {
+          try {
+            await fs.unlink(tempFile);
+            console.error('Temp file cleaned up');
+          } catch (e) {
+            console.error('Failed to clean up temp file:', e);
+          }
+        }
+
         if (code === 0) {
           // Parse the output to extract transcription
-          const lines = output.split('\n');
-          const transcriptionLine = lines.find(line => 
-            !line.startsWith('[') && line.trim().length > 0
-          );
+          let transcriptionText = '';
+          
+          // Look for the transcription between the markers
+          if (output.includes('TRANSCRIPCIÓN COMPLETA:')) {
+            // Extract text between the "TRANSCRIPCIÓN COMPLETA:" section
+            const startMarker = 'TRANSCRIPCIÓN COMPLETA:\n============================================================\n';
+            const endMarker = '\n============================================================';
+            
+            const startIndex = output.indexOf(startMarker);
+            if (startIndex !== -1) {
+              const contentStart = startIndex + startMarker.length;
+              const endIndex = output.indexOf(endMarker, contentStart);
+              
+              if (endIndex !== -1) {
+                transcriptionText = output.substring(contentStart, endIndex).trim();
+                console.error(`Extracted transcription: ${transcriptionText.substring(0, 100)}...`);
+              }
+            }
+          }
+          
+          // Fallback: if no transcription found in expected format, try other patterns
+          if (!transcriptionText) {
+            // Check for transcription in stderr (some versions might output there)
+            if (error.includes('TRANSCRIPCIÓN COMPLETA:')) {
+              const startMarker = 'TRANSCRIPCIÓN COMPLETA:\n============================================================\n';
+              const endMarker = '\n============================================================';
+              
+              const startIndex = error.indexOf(startMarker);
+              if (startIndex !== -1) {
+                const contentStart = startIndex + startMarker.length;
+                const endIndex = error.indexOf(endMarker, contentStart);
+                
+                if (endIndex !== -1) {
+                  transcriptionText = error.substring(contentStart, endIndex).trim();
+                }
+              }
+            }
+          }
+          
+          // Another fallback: look for lines that are not status messages
+          if (!transcriptionText) {
+            const lines = output.split('\n');
+            for (const line of lines) {
+              // Skip known status message patterns
+              if (!line.startsWith('[') && 
+                  !line.startsWith('📂') && 
+                  !line.startsWith('🔍') && 
+                  !line.startsWith('⏱️') && 
+                  !line.startsWith('✅') && 
+                  !line.startsWith('🎤') &&
+                  !line.startsWith('📁') &&
+                  !line.startsWith('📝') &&
+                  !line.startsWith('📊') &&
+                  !line.startsWith('✓') &&
+                  !line.includes('Transcribiendo') &&
+                  !line.includes('============') &&
+                  !line.includes('TRANSCRIPCIÓN') &&
+                  line.trim().length > 20) { // Likely to be actual transcription if > 20 chars
+                transcriptionText = line.trim();
+                break;
+              }
+            }
+          }
           
           resolve({
             audioPath,
-            text: transcriptionLine || output.trim(),
+            text: transcriptionText || 'No transcription text found',
             timestamp: new Date().toISOString()
           });
         } else {
+          // Extract meaningful error from stderr
+          let errorMessage = 'Transcription failed';
+          
+          if (error.includes('Error al transcribir')) {
+            errorMessage = error.split('Error al transcribir:')[1]?.split('\n')[0]?.trim() || errorMessage;
+          } else if (error.includes('BadRequestError')) {
+            errorMessage = 'Audio format not supported or API error';
+          }
+          
           resolve({
             audioPath,
             text: '',
             timestamp: new Date().toISOString(),
-            error: error || 'Transcription failed'
+            error: errorMessage
           });
         }
+      });
+
+      process.on('error', (err) => {
+        resolve({
+          audioPath,
+          text: '',
+          timestamp: new Date().toISOString(),
+          error: `Failed to start transcription process: ${err.message}`
+        });
       });
     });
   }

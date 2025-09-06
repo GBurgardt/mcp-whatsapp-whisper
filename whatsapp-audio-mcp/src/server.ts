@@ -281,6 +281,10 @@ class WhatsAppAudioMCP {
           
           console.error(`Transcribing audio: ${audioPath}`);
           
+          // Inform that transcription is starting
+          console.error('Starting transcription process...');
+          console.error('Note: This may take a moment as we convert and process the audio');
+          
           const result = await this.audioManager.transcribeAudio(audioPath);
           
           if (result.error) {
@@ -288,20 +292,34 @@ class WhatsAppAudioMCP {
               content: [
                 {
                   type: 'text',
-                  text: `Transcription failed: ${result.error}`,
+                  text: JSON.stringify({
+                    status: 'error',
+                    audioPath: result.audioPath,
+                    error: result.error,
+                    timestamp: result.timestamp,
+                    suggestion: result.error.includes('ffmpeg') ? 
+                      'Please install ffmpeg: brew install ffmpeg' : 
+                      'Check that the audio file exists and localwhisper is properly configured'
+                  }, null, 2),
                 },
               ],
             };
           }
           
+          // Success response with the transcription
           return {
             content: [
               {
                 type: 'text',
                 text: JSON.stringify({
+                  status: 'success',
                   audioPath: result.audioPath,
                   transcription: result.text,
                   timestamp: result.timestamp,
+                  transcriptionLength: result.text.length,
+                  message: result.text ? 
+                    'Transcription completed successfully' : 
+                    'Audio processed but no speech detected'
                 }, null, 2),
               },
             ],
