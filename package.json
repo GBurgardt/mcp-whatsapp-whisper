@@ -1,31 +1,31 @@
 {
-  "name": "mcp-remix-server",
+  "name": "mcp-whatsapp-whisper",
   "version": "1.0.0",
-  "description": "MCP Server for Remix.js documentation context injection",
+  "description": "MCP server for transcribing WhatsApp audio messages",
   "main": "dist/server.js",
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js",
-    "clean": "rm -rf dist",
-    "prepare": "npm run build"
+    "dev": "tsc --watch",
+    "start": "node dist/server.js"
   },
   "keywords": [
     "mcp",
-    "remix",
-    "context",
-    "claude"
+    "whatsapp",
+    "whisper",
+    "transcription",
+    "audio"
   ],
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0"
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "sqlite3": "^5.1.6"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
-    "tsx": "^4.0.0",
-    "typescript": "^5.0.0"
+    "@types/node": "^20.10.0",
+    "@types/sqlite3": "^3.1.11",
+    "typescript": "^5.3.3"
   },
   "engines": {
     "node": ">=18.0.0"
