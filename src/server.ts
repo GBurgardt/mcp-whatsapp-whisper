@@ -334,24 +334,42 @@ class WhatsAppAudioMCP {
 
   async run() {
     console.error('Starting WhatsApp Audio MCP Server...');
+    console.error('Node version:', process.version);
+    console.error('Working directory:', process.cwd());
+    console.error('Script path:', import.meta.url);
     
     try {
+      console.error('Initializing AudioManager...');
       await this.audioManager.initialize();
       console.error('AudioManager initialized');
       
+      console.error('Creating StdioServerTransport...');
       const transport = new StdioServerTransport();
+      
+      console.error('Connecting server to transport...');
       await this.server.connect(transport);
       console.error('Server connected and running');
+      
+      // Keep alive message every 30 seconds
+      setInterval(() => {
+        console.error('Server is alive at', new Date().toISOString());
+      }, 30000);
     } catch (error) {
       console.error('Failed to start server:', error);
+      console.error('Error stack:', error instanceof Error ? error.stack : 'No stack');
       process.exit(1);
     }
   }
 }
 
 // Start the server
+console.error('Creating WhatsAppAudioMCP instance...');
 const server = new WhatsAppAudioMCP();
+
+console.error('Starting server.run()...');
 server.run().catch((error) => {
   console.error('Server error:', error);
+  console.error('Error type:', typeof error);
+  console.error('Error details:', JSON.stringify(error, null, 2));
   process.exit(1);
 });
