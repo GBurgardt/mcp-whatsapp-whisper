@@ -31,9 +31,9 @@ export OPENAI_API_KEY="sk-your-openai-key"
 pm2 start ecosystem.config.cjs
 ```
 
-## Claude Config
+## Cursor Config
 
-Add to your Claude settings:
+Add to your Cursor settings (`~/.cursor/mcp.json`):
 
 ```json
 {

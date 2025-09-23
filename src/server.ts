@@ -3,15 +3,12 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
   ListToolsRequestSchema,
   CallToolRequestSchema,
   ErrorCode,
   McpError
 } from '@modelcontextprotocol/sdk/types.js';
 import { AudioManager } from './audioManager.js';
-import { Contact, AudioFile } from './types.js';
 
 class WhatsAppAudioMCP {
   private server: Server;
@@ -25,7 +22,6 @@ class WhatsAppAudioMCP {
       },
       {
         capabilities: {
-          resources: {},
           tools: {},
         },
       }
@@ -36,74 +32,6 @@ class WhatsAppAudioMCP {
   }
 
   private setupHandlers() {
-    // Resources handlers
-    this.server.setRequestHandler(ListResourcesRequestSchema, async () => {
-      console.error('Listing resources');
-      return {
-        resources: [
-          {
-            uri: 'whatsapp://contacts',
-            name: 'WhatsApp Contacts',
-            description: 'List of WhatsApp contacts with audio messages',
-            mimeType: 'application/json',
-          },
-          {
-            uri: 'whatsapp://recent/all',
-            name: 'Recent Audios',
-            description: 'Recent audio messages from all contacts',
-            mimeType: 'application/json',
-          },
-        ],
-      };
-    });
-
-    this.server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
-      console.error(`Reading resource: ${request.params.uri}`);
-      const uri = request.params.uri;
-
-      if (uri === 'whatsapp://contacts') {
-        const contacts = await this.audioManager.getContacts();
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: 'application/json',
-              text: JSON.stringify(contacts, null, 2),
-            },
-          ],
-        };
-      }
-
-      if (uri === 'whatsapp://recent/all') {
-        const contacts = await this.audioManager.getContacts();
-        const recentAudios: AudioFile[] = [];
-        
-        // Get recent audio from top 5 contacts
-        for (const contact of contacts.slice(0, 5)) {
-          const audios = await this.audioManager.getAudioFiles(contact.jid, 2);
-          audios.forEach(audio => {
-            audio.contactName = contact.name;
-          });
-          recentAudios.push(...audios);
-        }
-        
-        // Sort by date
-        recentAudios.sort((a, b) => b.modifiedDate.localeCompare(a.modifiedDate));
-        
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: 'application/json',
-              text: JSON.stringify(recentAudios.slice(0, 10), null, 2),
-            },
-          ],
-        };
-      }
-
-      throw new McpError(ErrorCode.InvalidRequest, `Unknown resource: ${uri}`);
-    });
-
     // Tools handlers
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       console.error('Listing tools');
