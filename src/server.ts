@@ -148,7 +148,7 @@ class WhatsAppAudioMCP {
           },
           {
             name: 'transcribeAudio',
-            description: 'Transcribe an audio file using localwhisper',
+            description: 'Transcribe an audio file using OpenAI Whisper API',
             inputSchema: {
               type: 'object',
               properties: {
@@ -295,16 +295,18 @@ class WhatsAppAudioMCP {
                   text: JSON.stringify({
                     status: 'error',
                     audioPath: result.audioPath,
-                    error: result.error,
-                    timestamp: result.timestamp,
-                    suggestion: result.error.includes('ffmpeg') ? 
+                  error: result.error,
+                  timestamp: result.timestamp,
+                  suggestion: result.error.includes('ffmpeg') ? 
                       'Please install ffmpeg: brew install ffmpeg' : 
-                      'Check that the audio file exists and localwhisper is properly configured'
-                  }, null, 2),
-                },
-              ],
-            };
-          }
+                      result.error.includes('OPENAI_API_KEY') ?
+                        'Set the OPENAI_API_KEY environment variable with a valid OpenAI key' :
+                        'Check that the audio file exists and the OpenAI Whisper API is reachable'
+                }, null, 2),
+              },
+            ],
+          };
+        }
           
           // Success response with the transcription
           return {

@@ -1,18 +1,34 @@
 # mcp-whatsapp-whisper
 
-MCP server that transcribes WhatsApp audio messages using local Whisper.
+Model Context Protocol (MCP) server that surfaces WhatsApp audio messages and transcribes them using OpenAI's Whisper API.
 
 ## Requirements
 
-- macOS with WhatsApp Desktop
-- [localwhisper](https://github.com/yourusername/localwhisper) installed at `~/projects/localwhisper`
-- ffmpeg (`brew install ffmpeg`)
+- macOS with WhatsApp Desktop (the project reads the local WhatsApp SQLite database and media files)
+- Node.js 18+
+- ffmpeg (`brew install ffmpeg`) for `.opus` → `.mp3` conversion when needed
+- OpenAI API key available as the environment variable `OPENAI_API_KEY`
 
 ## Install
 
 ```bash
 npm install
 npm run build
+```
+
+## Environment
+
+Set the OpenAI API key before starting the server. For example:
+
+```bash
+export OPENAI_API_KEY="sk-your-openai-key"
+```
+
+## Run with PM2
+
+```bash
+export OPENAI_API_KEY="sk-your-openai-key"
+pm2 start ecosystem.config.cjs
 ```
 
 ## Claude Config
@@ -34,20 +50,7 @@ Add to your Claude settings:
 
 - **getRecentAudio**: Get recent audio files from a contact
 - **searchAudios**: Search audio files by contact name or date
-- **transcribeAudio**: Transcribe audio using localwhisper
-
-## Usage
-
-```
-// Get last audio from mom
-getRecentAudio(contactName: "mom")
-
-// Search audios from yesterday
-searchAudios(query: "john", date: "yesterday")
-
-// Transcribe specific audio
-transcribeAudio(audioPath: "/path/to/audio.opus")
-```
+- **transcribeAudio**: Transcribe audio through OpenAI Whisper (`whisper-1`)
 
 ## License
 

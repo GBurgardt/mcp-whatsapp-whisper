@@ -1,16 +1,16 @@
 import { Database } from 'sqlite3';
-import { promises as fs } from 'fs';
+import { promises as fs, createReadStream } from 'fs';
 import path from 'path';
 import { spawn, execSync } from 'child_process';
-import { promisify } from 'util';
 import os from 'os';
+import OpenAI from 'openai';
 import { Contact, AudioFile, TranscriptionResult } from './types.js';
 
 export class AudioManager {
   private dbPath: string;
   private mediaPath: string;
-  private localwhisperPath: string;
   private db: Database | null = null;
+  private openai: OpenAI | null = null;
 
   constructor() {
     const homeDir = process.env.HOME || '';
@@ -22,7 +22,6 @@ export class AudioManager {
       homeDir,
       'Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media'
     );
-    this.localwhisperPath = path.join(homeDir, 'projects/localwhisper/index.js');
   }
 
   async initialize(): Promise<void> {
@@ -40,6 +39,15 @@ export class AudioManager {
 
     // Initialize database connection
     await this.connectDatabase();
+
+    // Ensure OpenAI client is ready
+    try {
+      this.getOpenAIClient();
+      console.error('OpenAI client configured');
+    } catch (error) {
+      console.error('OpenAI client setup failed:', error);
+      throw error;
+    }
   }
 
   private async connectDatabase(): Promise<void> {
@@ -176,6 +184,17 @@ export class AudioManager {
     return contact || null;
   }
 
+  private getOpenAIClient(): OpenAI {
+    if (!this.openai) {
+      const apiKey = process.env.OPENAI_API_KEY;
+      if (!apiKey) {
+        throw new Error('OPENAI_API_KEY environment variable is not set');
+      }
+      this.openai = new OpenAI({ apiKey });
+    }
+    return this.openai;
+  }
+
   private async convertOpusToMp3(inputPath: string): Promise<string | null> {
     try {
       // Check if ffmpeg is available
@@ -221,26 +240,25 @@ export class AudioManager {
   }
 
   async transcribeAudio(audioPath: string): Promise<TranscriptionResult> {
-    // Check if localwhisper exists
+    let pathToTranscribe = audioPath;
+    let tempFile: string | null = null;
+
     try {
-      await fs.access(this.localwhisperPath);
+      await fs.access(audioPath);
     } catch {
       return {
         audioPath,
         text: '',
         timestamp: new Date().toISOString(),
-        error: 'localwhisper not found at ' + this.localwhisperPath
+        error: `Audio file not found: ${audioPath}`
       };
     }
 
-    let pathToTranscribe = audioPath;
-    let tempFile: string | null = null;
-
-    // If the file is opus, convert it to mp3 first
+    // If the file is opus, convert it to mp3 first for better compatibility
     if (audioPath.toLowerCase().endsWith('.opus')) {
       console.error('Converting opus to mp3 for transcription...');
       tempFile = await this.convertOpusToMp3(audioPath);
-      
+
       if (!tempFile) {
         return {
           audioPath,
@@ -249,139 +267,64 @@ export class AudioManager {
           error: 'Failed to convert opus file to mp3. Make sure ffmpeg is installed.'
         };
       }
-      
+
       pathToTranscribe = tempFile;
     }
 
-    return new Promise((resolve) => {
-      console.error(`Starting transcription of: ${pathToTranscribe}`);
-      const process = spawn('node', [this.localwhisperPath, pathToTranscribe]);
-      let output = '';
-      let error = '';
+    try {
+      const stats = await fs.stat(pathToTranscribe);
+      const fileSizeMB = stats.size / (1024 * 1024);
 
-      process.stdout.on('data', (data) => {
-        output += data.toString();
-      });
-
-      process.stderr.on('data', (data) => {
-        const line = data.toString();
-        error += line;
-        // Log progress to stderr for monitoring
-        if (line.includes('Transcribiendo') || line.includes('✅')) {
-          console.error(line.trim());
-        }
-      });
-
-      process.on('close', async (code) => {
-        // Clean up temp file if it was created
-        if (tempFile) {
-          try {
-            await fs.unlink(tempFile);
-            console.error('Temp file cleaned up');
-          } catch (e) {
-            console.error('Failed to clean up temp file:', e);
-          }
-        }
-
-        if (code === 0) {
-          // Parse the output to extract transcription
-          let transcriptionText = '';
-          
-          // Look for the transcription between the markers
-          if (output.includes('TRANSCRIPCIÓN COMPLETA:')) {
-            // Extract text between the "TRANSCRIPCIÓN COMPLETA:" section
-            const startMarker = 'TRANSCRIPCIÓN COMPLETA:\n============================================================\n';
-            const endMarker = '\n============================================================';
-            
-            const startIndex = output.indexOf(startMarker);
-            if (startIndex !== -1) {
-              const contentStart = startIndex + startMarker.length;
-              const endIndex = output.indexOf(endMarker, contentStart);
-              
-              if (endIndex !== -1) {
-                transcriptionText = output.substring(contentStart, endIndex).trim();
-                console.error(`Extracted transcription: ${transcriptionText.substring(0, 100)}...`);
-              }
-            }
-          }
-          
-          // Fallback: if no transcription found in expected format, try other patterns
-          if (!transcriptionText) {
-            // Check for transcription in stderr (some versions might output there)
-            if (error.includes('TRANSCRIPCIÓN COMPLETA:')) {
-              const startMarker = 'TRANSCRIPCIÓN COMPLETA:\n============================================================\n';
-              const endMarker = '\n============================================================';
-              
-              const startIndex = error.indexOf(startMarker);
-              if (startIndex !== -1) {
-                const contentStart = startIndex + startMarker.length;
-                const endIndex = error.indexOf(endMarker, contentStart);
-                
-                if (endIndex !== -1) {
-                  transcriptionText = error.substring(contentStart, endIndex).trim();
-                }
-              }
-            }
-          }
-          
-          // Another fallback: look for lines that are not status messages
-          if (!transcriptionText) {
-            const lines = output.split('\n');
-            for (const line of lines) {
-              // Skip known status message patterns
-              if (!line.startsWith('[') && 
-                  !line.startsWith('📂') && 
-                  !line.startsWith('🔍') && 
-                  !line.startsWith('⏱️') && 
-                  !line.startsWith('✅') && 
-                  !line.startsWith('🎤') &&
-                  !line.startsWith('📁') &&
-                  !line.startsWith('📝') &&
-                  !line.startsWith('📊') &&
-                  !line.startsWith('✓') &&
-                  !line.includes('Transcribiendo') &&
-                  !line.includes('============') &&
-                  !line.includes('TRANSCRIPCIÓN') &&
-                  line.trim().length > 20) { // Likely to be actual transcription if > 20 chars
-                transcriptionText = line.trim();
-                break;
-              }
-            }
-          }
-          
-          resolve({
-            audioPath,
-            text: transcriptionText || 'No transcription text found',
-            timestamp: new Date().toISOString()
-          });
-        } else {
-          // Extract meaningful error from stderr
-          let errorMessage = 'Transcription failed';
-          
-          if (error.includes('Error al transcribir')) {
-            errorMessage = error.split('Error al transcribir:')[1]?.split('\n')[0]?.trim() || errorMessage;
-          } else if (error.includes('BadRequestError')) {
-            errorMessage = 'Audio format not supported or API error';
-          }
-          
-          resolve({
-            audioPath,
-            text: '',
-            timestamp: new Date().toISOString(),
-            error: errorMessage
-          });
-        }
-      });
-
-      process.on('error', (err) => {
-        resolve({
+      if (fileSizeMB > 25) {
+        return {
           audioPath,
           text: '',
           timestamp: new Date().toISOString(),
-          error: `Failed to start transcription process: ${err.message}`
-        });
+          error: 'Audio file exceeds 25MB limit for Whisper API.'
+        };
+      }
+
+      console.error(`Starting transcription of: ${pathToTranscribe} (${fileSizeMB.toFixed(2)} MB)`);
+
+      const client = this.getOpenAIClient();
+      const transcription = await client.audio.transcriptions.create({
+        file: createReadStream(pathToTranscribe),
+        model: 'whisper-1',
+        temperature: 0,
       });
-    });
+
+      const text = typeof transcription === 'string'
+        ? transcription
+        : (transcription.text ?? '');
+
+      return {
+        audioPath,
+        text: text || 'No speech detected in audio.',
+        timestamp: new Date().toISOString()
+      };
+    } catch (error: any) {
+      console.error('Transcription error:', error);
+
+      const errorMessage = error?.response?.data?.error?.message
+        || error?.message
+        || 'Transcription failed';
+
+      return {
+        audioPath,
+        text: '',
+        timestamp: new Date().toISOString(),
+        error: errorMessage
+      };
+    } finally {
+      if (tempFile) {
+        try {
+          await fs.unlink(tempFile);
+          console.error('Temp file cleaned up');
+        } catch (e) {
+          console.error('Failed to clean up temp file:', e);
+        }
+      }
+    }
   }
 
   async close(): Promise<void> {
